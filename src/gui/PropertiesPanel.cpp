@@ -333,6 +333,20 @@ void PropertiesPanel::buildUi()
     for (QWidget* w : {m_emptyPage, m_datasetPage, m_markerPage, m_annotationPage, m_regionPage,
                        m_matrixPage, m_peakPage})
         m_stack->addWidget(w);
+    // A stack is as tall as its tallest page, shown or not. Hidden pages
+    // ignore their height, so the panel only needs room for the current one.
+    auto fitCurrentPage = [this] {
+        for (int i = 0; i < m_stack->count(); ++i) {
+            QWidget* page = m_stack->widget(i);
+            QSizePolicy policy = page->sizePolicy();
+            policy.setVerticalPolicy(i == m_stack->currentIndex() ? QSizePolicy::Preferred
+                                                                  : QSizePolicy::Ignored);
+            page->setSizePolicy(policy);
+        }
+        m_stack->updateGeometry();
+    };
+    connect(m_stack, &QStackedWidget::currentChanged, this, fitCurrentPage);
+    fitCurrentPage();
     layout->addWidget(m_stack);
     setMinimumWidth(250);
 }

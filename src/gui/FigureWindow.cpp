@@ -31,6 +31,8 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QStatusBar>
 #include <QToolBar>
 #include <QSignalBlocker>
@@ -66,9 +68,18 @@ FigureWindow::FigureWindow(QWidget* parent) : QMainWindow(parent)
             &FigureWindow::setCurrentAxes);
 
     m_panel = new PropertiesPanel(m_editor, m_controller);
+    // Scrolls when the window is shorter than the panel, so the panel never
+    // sets a minimum window height (small screens, remote desktops).
+    auto* panelScroll = new QScrollArea;
+    panelScroll->setWidget(m_panel);
+    panelScroll->setWidgetResizable(true);
+    panelScroll->setFrameShape(QFrame::NoFrame);
+    panelScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    panelScroll->setMinimumWidth(m_panel->minimumWidth() +
+                                 panelScroll->verticalScrollBar()->sizeHint().width());
     m_dock = new QDockWidget("Properties", this);
     m_dock->setObjectName("propertiesDock");
-    m_dock->setWidget(m_panel);
+    m_dock->setWidget(panelScroll);
     m_dock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetClosable |
                         QDockWidget::DockWidgetFloatable);
     addDockWidget(Qt::RightDockWidgetArea, m_dock);
