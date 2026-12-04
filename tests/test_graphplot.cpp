@@ -309,8 +309,8 @@ private slots:
         w->controller()->setMode(InteractionMode::AddVMarker);
         QTest::mouseClick(w->plot(), Qt::LeftButton, {}, px(w.get(), 50, 50));
         QCOMPARE(int(w->model()->markers().size()), 1);
-        // one-shot: back to the navigation mode
-        QCOMPARE(w->controller()->mode(), InteractionMode::Zoom);
+        // one-shot: back to the navigation mode (Pan, the default)
+        QCOMPARE(w->controller()->mode(), InteractionMode::Pan);
         const ObjectId id = w->model()->markers()[0].id;
         const double start = w->model()->marker(id)->position;
         QVERIFY(std::abs(start - 50) < 0.5);

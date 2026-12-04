@@ -389,7 +389,7 @@ side panel). The timeline has its own table above.
 | Action | How |
 |---|---|
 | Zoom | `Z` tool and drag a rectangle; the wheel zooms in any tool (Ctrl: X only, Shift: Y only; over an axis: that axis). The toolbar's *Zoom X + Y / X only / Y only* box limits the rectangle |
-| Pan | `P` tool, or middle-drag in any tool |
+| Pan | `P` tool (the one a window starts with), or middle-drag in any tool |
 | Select an X region | `R` tool and drag; drag its edges; Shift+drag inside to move it; the region's statistics appear in Properties |
 | Markers / text | `V` / `H` / `T`, then click |
 | **Pick a peak** | `K` (Peak tool), then click (snaps to the maximum; Shift: exactly at the cursor) |

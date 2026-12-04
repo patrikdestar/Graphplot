@@ -106,8 +106,8 @@ private:
     QRubberBand* m_rubberBand = nullptr;
     std::vector<std::pair<PlotRenderer*, PlotEditor*>> m_targets;
 
-    InteractionMode m_mode = InteractionMode::Zoom;
-    InteractionMode m_navMode = InteractionMode::Zoom;  // restored after one-shot modes
+    InteractionMode m_mode = InteractionMode::Pan;     // the default tool
+    InteractionMode m_navMode = InteractionMode::Pan;  // restored after one-shot modes
     ZoomAxes m_zoomAxes = ZoomAxes::Both;
     bool m_wheelLevels = false;
     ObjectRef m_selection;

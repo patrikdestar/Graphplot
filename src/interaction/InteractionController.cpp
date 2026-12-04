@@ -597,7 +597,7 @@ bool InteractionController::key(QKeyEvent* e)
         } else if (m_mode != m_navMode) {
             setMode(m_navMode);
         } else if (m_mode == InteractionMode::AddPeak) {
-            setMode(InteractionMode::Zoom);  // leave the sticky peak tool
+            setMode(InteractionMode::Pan);  // leave the sticky peak tool for the default tool
         } else {
             setSelection({});
         }
