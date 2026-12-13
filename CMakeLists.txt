@@ -17,6 +17,7 @@ endif()
 
 option(GRAPHPLOT_BUILD_PYTHON "Build the 'plotter' Python module (needs pybind11)" ON)
 option(GRAPHPLOT_BUILD_TESTS "Build the C++ tests" ON)
+option(GRAPHPLOT_BUILD_BENCH "Build the paint-time benchmark (tools/bench_paint.cpp)" OFF)
 
 if(MSVC)
   # M_PI from <cmath>, no min/max macros from <windows.h>, UTF-8 sources,
@@ -63,6 +64,7 @@ add_library(graphplot_ui STATIC
   src/render/ColorBar.h src/render/ColorBar.cpp
   src/render/Exporter.h src/render/Exporter.cpp
   src/render/ContourPlottable.h src/render/ContourPlottable.cpp
+  src/render/DecimatedCurve.h src/render/DecimatedCurve.cpp
   src/render/PeakOverlay.h src/render/PeakOverlay.cpp
   src/render/RichText.h src/render/RichText.cpp
   src/render/RichElements.h src/render/RichElements.cpp
@@ -102,6 +104,12 @@ endif()
 if(GRAPHPLOT_BUILD_TESTS)
   enable_testing()
   add_subdirectory(tests)
+endif()
+
+# ---- Benchmark (not installed) ------------------------------------------------------------
+if(GRAPHPLOT_BUILD_BENCH)
+  add_executable(bench_paint tools/bench_paint.cpp)
+  target_link_libraries(bench_paint PRIVATE graphplot_ui)
 endif()
 
 # ---- Desktop integration, licence files, packages -------------------------------------

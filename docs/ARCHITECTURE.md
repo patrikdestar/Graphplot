@@ -25,6 +25,7 @@ Graphplot/
 │   ├── render/                 2. rendering layer
 │   │   ├── PlotRenderer.*         model → QCustomPlot objects; hit-testing; coordinates; view
 │   │   ├── ContourPlottable.*     custom QCustomPlot plottable (QPainter) for contour lines
+│   │   ├── DecimatedCurve.*       QCPCurve drawn decimated per pixel column on screen (full in exports)
 │   │   ├── PeakOverlay.*          all peaks (crosses, labels, leader lines) in one layerable
 │   │   ├── RichText.* / RichElements.*  $math$ / **bold** text: labels, header, legend, items
 │   │   ├── Exporter.*             PNG / SVG / PDF
@@ -50,7 +51,8 @@ Graphplot/
 │                               fill_between, style module, pyplot compatibility layer
 ├── examples/                   Python example scripts
 ├── tests/                      QtTest suite (C++) and unittest suite (Python)
-├── tools/                      gen_style_reference.py (regenerates docs/STYLE_REFERENCE.md)
+├── tools/                      gen_style_reference.py (regenerates docs/STYLE_REFERENCE.md),
+│                               bench_paint.cpp (paint-time benchmark, -DGRAPHPLOT_BUILD_BENCH=ON)
 └── docs/                       references, file formats, troubleshooting, images
 ```
 
@@ -84,7 +86,8 @@ link the same code:
    snapshot of the whole figure. `QVector` is implicitly shared, so keeping a
    removed dataset in a command costs no copy.
 3. **PlotRenderer** observes the model and keeps QCustomPlot in sync: one
-   plottable per dataset (`QCPGraph` for sorted x, `QCPCurve` otherwise),
+   plottable per dataset (`QCPGraph` for sorted x, `DecimatedCurve` — a
+   `QCPCurve` — otherwise, e.g. spectra stored from high to low ppm),
    `ContourPlottable` (+ optional `QCPColorMap`) per matrix, and QCP items for
    markers, annotations and the region. It never edits the model.
 4. **InteractionController** is an event filter on the plot widget, so

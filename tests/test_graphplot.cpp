@@ -18,6 +18,7 @@
 #include "render/RichText.h"
 #include "render/PeakOverlay.h"
 #include "render/ContourPlottable.h"
+#include "render/DecimatedCurve.h"
 #include "render/DisplayTheme.h"
 #include "render/PlotRenderer.h"
 
@@ -269,6 +270,107 @@ private slots:
         QCOMPARE(plot->plottableCount(), 1);
         w->editor()->undo();
         QCOMPARE(plot->plottableCount(), 2);
+    }
+
+    // Screen decimation: per pixel column the first, lowest, highest and last
+    // point survive, in data order; gaps stay.
+    void decimationKeepsColumnEnvelope()
+    {
+        QVector<QPointF> in;
+        quint32 seed = 7;
+        const int n = 50000;
+        for (int i = 0; i < n; ++i) {
+            seed = seed * 1664525u + 1013904223u;
+            double y = 300 + 5.0 * ((seed >> 8) / double(1 << 24) - 0.5);
+            if (i % 997 == 0) y = 20 + i % 50;          // one-point spikes (up)
+            if (i % 1499 == 0) y = 590;                  // one-point dips
+            const double x = 800.0 * (n - 1 - i) / (n - 1);  // decreasing, like ppm
+            in.append(i == 25000 ? QPointF(qQNaN(), qQNaN()) : QPointF(x, y));
+        }
+        for (double scale : {1.0, 2.0}) {
+            const QVector<QPointF> out = decimatePolyline(in, scale);
+            QVERIFY(out.size() < in.size() / 5);
+            QCOMPARE(out.front(), in.front());
+            QCOMPARE(out.back(), in.back());
+            // A subsequence of the input (same order), with the gap kept.
+            qsizetype j = 0, gaps = 0;
+            for (const QPointF& p : out) {
+                const bool nan = std::isnan(p.x());
+                gaps += nan;
+                while (j < in.size() && !(nan ? std::isnan(in[j].x()) : in[j] == p)) ++j;
+                QVERIFY(j < in.size());
+                ++j;
+            }
+            QCOMPARE(gaps, qsizetype(1));
+            // Same lowest / highest point in every column.
+            auto envelope = [scale](const QVector<QPointF>& pts) {
+                QMap<int, QPair<double, double>> m;
+                for (const QPointF& p : pts) {
+                    if (std::isnan(p.x())) continue;
+                    const int c = int(std::floor(p.x() * scale));
+                    auto it = m.find(c);
+                    if (it == m.end()) m.insert(c, {p.y(), p.y()});
+                    else it->first = std::min(it->first, p.y()), it->second = std::max(it->second, p.y());
+                }
+                return m;
+            };
+            QCOMPARE(envelope(out), envelope(in));
+        }
+        // Sparse lines (one point per column) pass through unchanged.
+        const QVector<QPointF> sparse{{0.5, 1}, {1.5, 4}, {2.5, 2}, {3.5, 3}};
+        QCOMPARE(decimatePolyline(sparse), sparse);
+    }
+
+    // A dense spectrum with decreasing x (Bruker ppm order) is drawn decimated
+    // on screen, still reaching its one-point peak; exports get every point.
+    void denseDecreasingCurveDrawsPeaksAndExportsAllPoints()
+    {
+        auto w = makeWindow();
+        Dataset spec;
+        spec.name = "spectrum";
+        const int n = 64000, peak = 51199;  // x = 2, clear of the legend (upper right)
+        for (int i = 0; i < n; ++i) {
+            spec.x.push_back(10.0 - 10.0 * i / (n - 1));
+            spec.y.push_back(i == peak ? 100.0 : 2.0 * std::sin(i * 0.37));
+        }
+        spec.style.color = QColor(255, 0, 0);
+        spec.style.lineWidth = 1.5;  // a wide pen: also drawn piecewise
+        const ObjectId id = w->editor()->addDataset(spec);
+        QCustomPlot* plot = w->plot();
+        auto* curve = dynamic_cast<DecimatedCurve*>(plot->plottable(1));
+        QVERIFY(curve);
+        QVERIFY(qobject_cast<QCPCurve*>(curve));  // still a QCPCurve for the rest of the renderer
+        w->renderer()->setViewRange({0, 10, -10, 110});
+        plot->replot(QCustomPlot::rpImmediateRefresh);
+        // Around the peak's column, the topmost red pixel on screen is the peak's tip.
+        const QImage img = plot->grab().toImage().convertToFormat(QImage::Format_RGB32);
+        const qreal dpr = img.devicePixelRatio();
+        const QPointF tip = w->renderer()->dataToPixel({spec.x[peak], 100.0}) * dpr;
+        int top = img.height();
+        for (int yy = 0; yy < img.height() && top == img.height(); ++yy)
+            for (int xx = int(tip.x() - 4 * dpr); xx <= int(tip.x() + 4 * dpr); ++xx) {
+                const QRgb c = img.pixel(xx, yy);
+                if (qRed(c) - qGreen(c) > 100 && qRed(c) - qBlue(c) > 100) {
+                    top = yy;
+                    break;
+                }
+            }
+        QVERIFY2(std::abs(top - tip.y()) <= 2.0 * dpr, qPrintable(QString("top %1, peak %2").arg(top).arg(tip.y())));
+        // SVG export: the full polyline, not the screen's reduced one.
+        QTemporaryDir dir;
+        const QString fn = dir.filePath("dense.svg");
+        QVERIFY(w->exportTo(fn, 500, 400, 1.0));
+        QFile f(fn);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QByteArray svg = f.readAll();
+        qsizetype pairs = 0, from = 0;
+        while ((from = svg.indexOf("<polyline", from)) >= 0) {
+            const qsizetype a = svg.indexOf("points=\"", from) + 8, b = svg.indexOf('"', a);
+            pairs = std::max(pairs, qsizetype(svg.mid(a, b - a).count(',')));
+            from = b;
+        }
+        QVERIFY2(pairs >= n - 10, qPrintable(QString("longest polyline: %1 points").arg(pairs)));
+        w->editor()->removeDataset(id);
     }
 
     void autoscaleAndReset()

@@ -5,6 +5,7 @@
 
 #include "ColorBar.h"
 #include "ContourPlottable.h"
+#include "DecimatedCurve.h"
 #include "PeakOverlay.h"
 #include "RichElements.h"
 #include "qcustomplot.h"
@@ -1061,8 +1062,9 @@ void PlotRenderer::applyDatasetData(ObjectId id)
     if (!d) return;
     // QCPGraph requires monotonically increasing x (it sorts by key and uses
     // adaptive sampling, which keeps very large data sets fast). Data that is
-    // not sorted in x - e.g. a parametric curve - uses QCPCurve, which keeps
-    // the point order.
+    // not sorted in x - e.g. a parametric curve, or a spectrum stored from
+    // high to low ppm - uses a QCPCurve, which keeps the point order; its
+    // line is decimated per pixel column on screen (DecimatedCurve).
     const bool sorted = isSorted(d->x);
     QCPAbstractPlottable* p = m_plottables.value(id);
     const bool needGraph = sorted;
@@ -1073,7 +1075,7 @@ void PlotRenderer::applyDatasetData(ObjectId id)
     }
     if (!p) {
         if (needGraph) p = new QCPGraph(m_x, m_y);
-        else p = new QCPCurve(m_x, m_y);
+        else p = new DecimatedCurve(m_x, m_y);  // drawn decimated on screen, in full in exports
         p->setSelectable(QCP::stNone);
         m_plottables.insert(id, p);
         applyDatasetAppearance(id);
