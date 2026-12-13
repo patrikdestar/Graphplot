@@ -106,10 +106,12 @@ public:
     bool isEmpty() const;  // no data or objects in any panel
     QString figureFileName() const { return m_figureFile; }
     bool openMatrixFile(const QString& fileName, QString* error = nullptr);
-    // Opens a Bruker processed 2D spectrum (pdata dir, 2rr file or experiment
-    // dir) with ppm axes, NMR axis orientation and nucleus axis labels.
-    // Returns the new 2D dataset id (kInvalidId on error).
-    ObjectId openBruker(const QString& path, QString* error = nullptr);
+    // Opens a Bruker processed spectrum (pdata dir, 1r / 2rr file or
+    // experiment dir) with ppm axes, NMR axis orientation and nucleus axis
+    // labels. 1D spectra become a line (several of them overlay), 2D spectra
+    // contours. Returns the new object's id (kInvalidId on error); *kind
+    // tells which: ObjectKind::Dataset (1D) or ObjectKind::Matrix (2D).
+    ObjectId openBruker(const QString& path, QString* error = nullptr, ObjectKind* kind = nullptr);
     PeakTable* peakTable() const { return m_peakTable; }
     // Nominal figure (plot area) size: used by exports that give no size,
     // and the window is sized so the plot area roughly matches it.
@@ -143,6 +145,7 @@ private:
     void onOpen();
     void onOpenMatrix();
     void onOpenBruker();
+    ObjectId openBruker1D(const QString& path, QString* error);
     void onOpenTimeSeries();
     void openTimeSeries(const QStringList& files);
     void onOpenFigure();

@@ -12,7 +12,7 @@ Graphplot/
 │   │   ├── PlotModel.*            owns all plot content, emits change signals
 │   │   ├── Contour.*              marching-squares contour extraction (pure computation)
 │   │   ├── PeakPicker.*           peak picking, snapping, peak-list CSV
-│   │   ├── BrukerReader.*         Bruker TopSpin pdata (2rr + procs/proc2s) reader/writer
+│   │   ├── BrukerReader.*         Bruker TopSpin pdata (1r / 2rr + procs/proc2s) reader/writer
 │   │   ├── Style.*                all visual settings, .gpstyle files, built-in styles
 │   │   ├── Statistics.*           region statistics (mean, sd, min/max, RMS, integral)
 │   │   ├── ModelJson.*            panel content <-> JSON (figure files)
@@ -220,7 +220,9 @@ colour cycle, contour levels). Style files are parsed in `Style::parse`:
 ### Peaks and Bruker data
 
 - **Reader:** `BrukerReader` resolves an experiment folder, a `pdata/N`
-  folder or a `2rr` file. It decodes the submatrix tiling (XDIM), the int32
+  folder or a `1r` / `2rr` file, and `brukerDimension` tells which reader
+  applies (`FigureWindow::openBruker` adds a 1D spectrum as a dataset, a 2D
+  one as a matrix). It decodes the submatrix tiling (XDIM, 2D only), the int32
   or float64 data type, byte order and the `NC_proc` scaling, and computes
   the ppm axes as OFFSET − i·SW_p/(SF·SI). The Python tests verify the result
   against nmrglue's reader.
@@ -322,7 +324,8 @@ reads Python memory without the GIL.
   - contour geometry, checked against an analytic circle;
   - peak picking (off-grid positions, diagonal exclusion, no duplicates,
     undo), the snapping Peak tool and label dragging;
-  - Bruker write/read round-trip and panning on reversed axes;
+  - Bruker write/read round-trip (2D, and a 1D series: dimension detection,
+    names, overlay, undo, errors) and panning on reversed axes;
   - style files (round-trip of every key, `inherit`, error reporting), user
     default style, undoable figure styles, rich-text conversion;
   - error bars, steps and fills;
@@ -336,7 +339,8 @@ reads Python memory without the GIL.
   - callbacks, exceptions in callbacks, and cross-thread calls combined with
     `wait_for_region`;
   - contours and export;
-  - the Bruker reader, compared with nmrglue;
+  - the Bruker reader (2D, and 1D int32 / float64 big-endian), compared with
+    nmrglue;
   - the complete NMR cross-peak workflow on a synthetic COSY (pick, assign,
     CSV round-trip);
   - styles;

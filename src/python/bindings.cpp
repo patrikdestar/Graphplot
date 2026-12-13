@@ -1107,18 +1107,24 @@ levels; '*' and '/' halve / double them. Returns a Contour handle.)doc");
 
     fig.def(
         "open_bruker",
-        [](FigurePtr self, const std::string& path) {
+        [](FigurePtr self, const std::string& path) -> py::object {
             QString err;
+            ObjectKind kind = ObjectKind::None;
             const ObjectId id = inGui([&] {
-                return self->w()->openBruker(toPath(path), &err);
+                return self->w()->openBruker(toPath(path), &err, &kind);
             });
             if (id == kInvalidId) throw std::runtime_error(err.toStdString());
-            return Contour{{self, id}};
+            if (kind == ObjectKind::Dataset) return py::cast(Line{{self, id}});
+            return py::cast(Contour{{self, id}});
         },
         py::arg("path"),
-        R"doc(Open a Bruker TopSpin processed 2D spectrum (pdata/N folder, 2rr file or
-experiment folder). Axes are in ppm, drawn high-to-low as in TopSpin, labelled
-with the nuclei; the diagonal is shown for homonuclear spectra. Returns a Contour.)doc");
+        R"doc(Open a Bruker TopSpin processed spectrum: the pdata/N folder, the 1r or 2rr
+file, or the experiment folder (then pdata/1). The x axis is in ppm, drawn
+high-to-low as in TopSpin, and labelled with the nucleus.
+
+1D (1r): returns a Line (x = ppm, y = intensity), named "<data set>/<expno>".
+         Call it once per spectrum to overlay a series.
+2D (2rr): returns a Contour; the diagonal is shown for homonuclear spectra.)doc");
 
     fig.def(
         "pick_peaks",

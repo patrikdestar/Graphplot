@@ -44,7 +44,7 @@ File paths may be strings with `~` or `pathlib.Path` objects.
 | `fill_between(x, y1, y2=0, *, label, color, alpha=0.3, step=None, line=False)` | `Line` (one undo step; `line=True` also draws the edges) |
 | `contour(z, x=None, y=None, *, label, levels, factor, base=None, color, negative_color, negative=True, image=False, linewidth)` | `Contour` |
 | `image(z, x=None, y=None, *, cmap='viridis', colorbar=True, vmin=None, vmax=None, label=None)` | `Contour` drawn as a colour-mapped image only (heat map) |
-| `open_bruker(path)` | `Contour` (Bruker processed 2D spectrum, ppm axes) |
+| `open_bruker(path)` | Bruker processed spectrum (experiment or `pdata/N` folder, `1r` / `2rr` file) on a reversed ppm axis: `Line` for 1D (x = ppm, y = intensity, named `<data set>/<expno>`; call again to overlay a series), `Contour` for 2D |
 | `marker(position, orientation='v', *, color, label='', style='--', width=1.5, show_value=True, span_to=None, legend=False)` | `Marker` (with `span_to`: a translucent band from `position` to `span_to`; `legend=True`: the label goes into the legend instead of onto the plot) |
 | `vline(x, **kw)`, `hline(y, **kw)` | `Marker` |
 | `annotate(text, x, y, *, color=None, fontsize=None, ha='left', va='bottom', arrow_to=None, coords='data')` | `Annotation` (unset colour/size follow the style; `coords='axes'`: x, y are fractions of the axes box and stay put when the view changes) |

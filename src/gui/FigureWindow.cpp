@@ -49,6 +49,21 @@ namespace gp {
 
 namespace {
 QString fmt(double v) { return QString::number(v, 'g', 6); }
+
+// NMR axis label: "1H" -> "¹H (ppm)" (mass number as a superscript, as printed
+// in papers), with the dimension in front for 2D spectra ("F2 ¹H (ppm)").
+QString nmrAxisLabel(const QString& nucleus, const QString& dim)
+{
+    static const QString sup = QStringLiteral("⁰¹²³⁴⁵⁶⁷⁸⁹");
+    QString nuc;
+    int i = 0;
+    for (; i < nucleus.size() && nucleus[i].isDigit(); ++i) nuc += sup[nucleus[i].digitValue()];
+    nuc += nucleus.mid(i);
+    QStringList parts;
+    if (!dim.isEmpty()) parts << dim;
+    if (!nuc.isEmpty()) parts << nuc;
+    return parts.isEmpty() ? QString("ppm") : parts.join(' ') + " (ppm)";
+}
 }
 
 FigureWindow::FigureWindow(QWidget* parent) : QMainWindow(parent)
@@ -278,7 +293,7 @@ void FigureWindow::openPaths(const QStringList& paths)
             err = errs.join("; ");
         } else if (fi.suffix().compare("gpfig", Qt::CaseInsensitive) == 0) {
             openFigureFile(path);  // reports its own errors
-        } else if (fi.isDir() || fi.fileName() == "2rr") {
+        } else if (isBrukerPath(path)) {
             if (openBruker(path, &err) != kInvalidId) err.clear(), addRecent("bruker", {path});
         } else if (m_timeline) {
             logs << path;  // loaded together below (one time origin, one undo step)
@@ -778,7 +793,7 @@ void FigureWindow::buildActions()
     file->addAction("Open &2D matrix…", this, &FigureWindow::onOpenMatrix);
     QAction* openTs = file->addAction("Open &time series (CSV)…", this, &FigureWindow::onOpenTimeSeries);
     openTs->setShortcut(QKeySequence("Ctrl+T"));
-    QAction* bruker = file->addAction("Open &Bruker 2D spectrum…", this, &FigureWindow::onOpenBruker);
+    QAction* bruker = file->addAction("Open &Bruker spectrum (1D/2D)…", this, &FigureWindow::onOpenBruker);
     bruker->setShortcut(QKeySequence("Ctrl+B"));
     QAction* openFig = file->addAction("Open &figure…", this, &FigureWindow::onOpenFigure);
     openFig->setShortcut(QKeySequence("Ctrl+Shift+O"));
@@ -1137,8 +1152,22 @@ bool FigureWindow::openMatrixFile(const QString& fileName, QString* error)
     return true;
 }
 
-ObjectId FigureWindow::openBruker(const QString& path, QString* error)
+ObjectId FigureWindow::openBruker(const QString& path, QString* error, ObjectKind* kind)
 {
+    if (kind) *kind = ObjectKind::None;
+    const int dim = brukerDimension(path);
+    if (dim == 0) {
+        if (error)
+            *error = QString("No processed Bruker spectrum in '%1': expected a 1r or 2rr file there "
+                             "or in its pdata/<n> folder (run 'efp' / 'xfb' in TopSpin first)")
+                         .arg(QDir::toNativeSeparators(path));
+        return kInvalidId;
+    }
+    if (dim == 1) {
+        const ObjectId id = openBruker1D(path, error);
+        if (kind && id != kInvalidId) *kind = ObjectKind::Dataset;
+        return id;
+    }
     BrukerSpectrum s = readBruker2D(path);
     if (!s.error.isEmpty()) {
         if (error) *error = s.error;
@@ -1146,18 +1175,10 @@ ObjectId FigureWindow::openBruker(const QString& path, QString* error)
     }
     m_editor->undoStack()->beginMacro("Open Bruker spectrum");
     const ObjectId id = m_editor->addMatrix(std::move(s.matrix));
+    if (kind) *kind = ObjectKind::Matrix;
     AxesInfo a = m_model->axesInfo();
-    auto axisLabel = [](const QString& nucIn, const char* dim) {
-        // "1H" -> "¹H", "13C" -> "¹³C" (mass number as a superscript, as printed in papers).
-        static const QString sup = QStringLiteral("⁰¹²³⁴⁵⁶⁷⁸⁹");
-        QString nuc;
-        int i = 0;
-        for (; i < nucIn.size() && nucIn[i].isDigit(); ++i) nuc += sup[nucIn[i].digitValue()];
-        nuc += nucIn.mid(i);
-        return nuc.isEmpty() ? QString("%1 (ppm)").arg(dim) : QString("%1 %2 (ppm)").arg(dim, nuc);
-    };
-    a.xLabel = axisLabel(s.nucleusF2, "F2");
-    a.yLabel = axisLabel(s.nucleusF1, "F1");
+    a.xLabel = nmrAxisLabel(s.nucleusF2, "F2");
+    a.yLabel = nmrAxisLabel(s.nucleusF1, "F1");
     a.xReversed = true;  // NMR convention: ppm decreases to the right/up
     a.yReversed = true;
     a.showDiagonal = !s.nucleusF1.isEmpty() && s.nucleusF1 == s.nucleusF2;
@@ -1169,10 +1190,33 @@ ObjectId FigureWindow::openBruker(const QString& path, QString* error)
     return id;
 }
 
+ObjectId FigureWindow::openBruker1D(const QString& path, QString* error)
+{
+    BrukerSpectrum1D s = readBruker1D(path);
+    if (!s.error.isEmpty()) {
+        if (error) *error = s.error;
+        return kInvalidId;
+    }
+    // Opening several spectra (a series) overlays them: each gets the next
+    // palette colour and its own legend entry.
+    m_editor->undoStack()->beginMacro("Open Bruker spectrum");
+    s.dataset.style.color = QColor();  // palette colour
+    const ObjectId id = m_editor->addDataset(std::move(s.dataset));
+    AxesInfo a = m_model->axesInfo();
+    a.xLabel = nmrAxisLabel(s.nucleus, QString());
+    a.xReversed = true;  // NMR convention: ppm decreases to the right
+    if (a.yLabel.isEmpty()) a.yLabel = "Intensity";
+    m_editor->setAxesInfo(a);
+    m_editor->undoStack()->endMacro();
+    m_renderer->autoscale();
+    m_renderer->captureHomeView();
+    return id;
+}
+
 void FigureWindow::onOpenBruker()
 {
     const QString dir = QFileDialog::getExistingDirectory(
-        this, "Open Bruker 2D spectrum (select the pdata/N folder or the experiment folder)",
+        this, "Open Bruker spectrum, 1D or 2D (select the pdata/N folder or the experiment folder)",
         m_lastDir);
     if (dir.isEmpty()) return;
     m_lastDir = QFileInfo(dir).absolutePath();

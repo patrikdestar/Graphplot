@@ -123,7 +123,8 @@ const QHash<QString, QString>& table()
         {"action/Open data…", "Open a text table: x followed by one or more y columns (CSV, TSV, spaces)."},
         {"action/Open 2D matrix…", "Open a text grid of z values (one row per y) as a contour plot."},
         {"action/Open time series (CSV)…", "Open sensor logs (time + signal columns) as stacked timeline rows."},
-        {"action/Open Bruker 2D spectrum…", "Open a processed TopSpin 2D spectrum (experiment or pdata folder)."},
+        {"action/Open Bruker spectrum (1D/2D)…", "Open a processed TopSpin spectrum (experiment or pdata folder):\n"
+                                                 "1D as a line, 2D as contours. Open several 1D spectra to overlay them."},
         {"action/Open figure…", "Open a saved figure (.gpfig) with all its data, peaks, markers and settings."},
         {"action/Save figure", "Save everything in this window (data, peaks with labels and comments, markers,\n"
                                "annotations, region, panels, styles, timeline) as a .gpfig file to continue later."},

@@ -34,8 +34,10 @@ annotate, read the results back, process, and re-plot.
 - Linear or logarithmic axes, which can also be reversed (ppm convention).
 
 **NMR**
-- Opens Bruker TopSpin processed 2D spectra (`pdata/N/2rr`) directly, with
-  ppm axes, nucleus labels and the diagonal.
+- Opens Bruker TopSpin processed spectra directly: 1D (`pdata/N/1r`) as a
+  line, 2D (`pdata/N/2rr`) as contours, with reversed ppm axes, nucleus
+  labels and, for homonuclear 2D, the diagonal. Several 1D spectra (a time
+  series) are overlaid, each with its own colour and legend entry.
 - **Peak picking:** automatic picking above the lowest visible contour, with
   an option to skip the diagonal so only cross peaks are picked. Manual
   picking with the Peak tool, where a click snaps to the nearest maximum.
@@ -247,8 +249,10 @@ The application:
 - With no arguments, the app shows 1D demo data.
 - `data.csv` stands for a column file: X followed by one or more Y columns.
   Several files can be given at once.
-- A folder argument opens a Bruker 2D spectrum. It can be the experiment
-  folder, its `pdata/N` folder or the `2rr` file.
+- A folder argument opens a Bruker spectrum, 1D or 2D (detected from the
+  files). It can be the experiment folder, its `pdata/N` folder or the `1r` /
+  `2rr` file; several 1D spectra are overlaid
+  (`graphplot data/10 data/11 data/12`).
 - `--demo2d` shows a synthetic 2D spectrum.
 - `--timeline a.csv b.csv` opens sensor logs as a timeline (one row per file;
   add `--row-per-column` for one row per signal).

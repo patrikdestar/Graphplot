@@ -9,7 +9,7 @@ comments, and empty lines are skipped.
 | [Column data](#column-data-1d) | *File → Open data…* (Ctrl+O), drag & drop | `numpy.loadtxt` + `fig.plot` |
 | [2D matrix](#2d-matrix) | *File → Open 2D matrix…* | `fig.contour(z, x, y)` |
 | [Time series (sensor logs)](#time-series-sensor-logs) | *File → Open time series (CSV)…* (Ctrl+T), drag & drop onto a timeline | `tl.load_csv(...)` |
-| [Bruker TopSpin 2D](#bruker-topspin-processed-2d-spectra) | *File → Open Bruker 2D spectrum…*, drag & drop the folder | `fig.open_bruker(path)` |
+| [Bruker TopSpin 1D / 2D](#bruker-topspin-processed-spectra-1d-and-2d) | *File → Open Bruker spectrum (1D/2D)…* (Ctrl+B), drag & drop the folder or `1r` / `2rr` file | `fig.open_bruker(path)` |
 | [Peak list](#peak-list-csv) | Peaks tab → *Import CSV…* / *Export CSV…* | `fig.import_peaks` / `fig.export_peaks` |
 | [Style file](#style-files-gpstyle) | *Style → Load style file…*, drag & drop | `fig.use_style(path)` |
 | [Figure file (.gpfig)](#figure-files-gpfig) | *File → Open figure…* / *Save figure* (Ctrl+S), drag & drop | `plotter.load(path)` / `fig.save(path)` |
@@ -96,25 +96,43 @@ timestamp,ax,ay,az
 - Large logs: memory use is about the size of the numbers (8 bytes per
   value), not of the text.
 
-## Bruker TopSpin processed 2D spectra
+## Bruker TopSpin processed spectra (1D and 2D)
 
 Select any of:
 
 - the processed-data folder `…/<expno>/pdata/<procno>`,
-- the `2rr` file inside it,
-- the experiment folder `…/<expno>` (then `pdata/1` is used).
+- the `1r` (1D) or `2rr` (2D) file inside it,
+- the experiment folder `…/<expno>` (then `pdata/1` is used; if it holds no
+  spectrum, the lowest-numbered `pdata/<n>` that does).
+
+The dimension is detected from the files: `2rr` opens as 2D, otherwise `1r`
+as 1D. The spectrum must be processed (`efp` / `apk` for 1D, `xfb` for 2D);
+raw FIDs (`fid`, `ser`) are not read.
 
 Files read from the pdata folder:
 
 | File | Used for |
 |---|---|
-| `2rr` | real part of the spectrum (int32 or float64, little / big endian, tiled by XDIM) |
-| `procs` | F2 (direct, x axis): `SI`, `SW_p`, `SF`, `OFFSET`, `XDIM`, `BYTORDP`, `DTYPP`, `NC_proc`, `AXNUC` |
-| `proc2s` | F1 (indirect, y axis): the same keys |
+| `1r` | 1D: real part of the spectrum, `SI` points (int32 or float64, little / big endian) |
+| `2rr` | 2D: real part of the spectrum (int32 or float64, little / big endian, tiled by XDIM) |
+| `procs` | F2 (direct, x axis): `SI`, `SW_p`, `SF`, `OFFSET`, `XDIM` (2D), `BYTORDP`, `DTYPP`, `NC_proc`, `AXNUC` |
+| `proc2s` | 2D only: F1 (indirect, y axis), the same keys |
 | `title` (optional) | dataset name |
+| `../../acqus` (optional) | 1D: `NUC1` names the nucleus when `AXNUC` is missing or `off` |
 
-The axes are in ppm, reversed (high ppm on the left/bottom, as in TopSpin),
-labelled with the nuclei (e.g. `¹H (ppm)`), and the diagonal is shown.
+Intensities are the stored values × 2^`NC_proc`; the ppm of point *i* is
+`OFFSET − i · SW_p / (SF · SI)`. The x axis is in ppm, reversed (high ppm on
+the left, as in TopSpin) and labelled with the nucleus.
+
+- **1D:** a line (x = ppm, y = intensity) labelled `¹H (ppm)`; the y label
+  becomes `Intensity` if the panel has none. Its name is
+  `<data set>/<expno>` (with `proc <n>` for processing numbers other than 1),
+  preceded by the first line of `title` when there is one, so every spectrum
+  of a series has its own legend entry. Opening more 1D spectra (several
+  folders dropped at once, several command-line arguments, or repeated
+  `open_bruker` calls) overlays them in palette colours.
+- **2D:** contours with both axes reversed and labelled with the nuclei
+  (`F2 ¹H (ppm)`); the diagonal is shown for homonuclear spectra.
 
 ## Peak list (CSV)
 

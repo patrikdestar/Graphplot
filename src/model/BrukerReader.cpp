@@ -7,8 +7,11 @@
 #include <QRegularExpression>
 #include <QTextStream>
 #include <QtEndian>
+#include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <utility>
+#include <vector>
 
 namespace gp {
 
@@ -43,17 +46,139 @@ double num(const QMap<QString, QString>& p, const char* key, bool* ok)
     return v;
 }
 
+bool hasSpectrum(const QDir& d)
+{
+    return QFileInfo::exists(d.filePath("2rr")) || QFileInfo::exists(d.filePath("1r"));
+}
+
 QString resolvePdataDir(const QString& path)
 {
     QFileInfo fi(path);
     if (fi.isFile()) return fi.absolutePath();
     QDir d(path);
-    if (QFileInfo::exists(d.filePath("2rr"))) return d.absolutePath();
-    if (QFileInfo::exists(d.filePath("pdata/1/2rr"))) return QDir(d.filePath("pdata/1")).absolutePath();
+    if (hasSpectrum(d)) return d.absolutePath();
+    const QDir first(d.filePath("pdata/1"));
+    if (hasSpectrum(first)) return first.absolutePath();
+    // Other processing numbers: the lowest-numbered pdata/<n> holding a spectrum.
+    std::vector<std::pair<int, QString>> procnos;
+    for (const QString& e : QDir(d.filePath("pdata")).entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+        bool ok = false;
+        const int n = e.toInt(&ok);
+        if (ok) procnos.emplace_back(n, e);
+    }
+    std::sort(procnos.begin(), procnos.end());
+    for (const auto& procno : procnos) {
+        const QDir p(d.filePath("pdata/" + procno.second));
+        if (hasSpectrum(p)) return p.absolutePath();
+    }
     return d.absolutePath();
 }
 
+// Sample k of a 1r / 2rr file: int32 or float64, either byte order.
+double decodeSample(const char* src, qsizetype k, bool isDouble, bool big)
+{
+    if (isDouble) {
+        quint64 u;
+        std::memcpy(&u, src + k * 8, 8);
+        u = big ? qFromBigEndian(u) : qFromLittleEndian(u);
+        double v;
+        std::memcpy(&v, &u, 8);
+        return v;
+    }
+    qint32 i;
+    std::memcpy(&i, src + k * 4, 4);
+    return double(big ? qFromBigEndian(i) : qFromLittleEndian(i));
+}
+
+QString readTitle(const QDir& pdata)
+{
+    QFile t(pdata.filePath("title"));
+    if (!t.open(QIODevice::ReadOnly | QIODevice::Text)) return {};
+    return QString::fromUtf8(t.readLine()).trimmed();
+}
+
+// AXNUC of a procs file. "off" or a missing value falls back to NUC1 in the
+// experiment's acqus (pdata/<n>/../../acqus).
+QString axisNucleus(const QMap<QString, QString>& procs, const QDir& pdata)
+{
+    QString nuc = procs.value("AXNUC").trimmed();
+    if (!nuc.isEmpty() && nuc.compare("off", Qt::CaseInsensitive) != 0) return nuc;
+    const auto acqus = readBrukerParameters(QDir(pdata.filePath("../..")).filePath("acqus"));
+    nuc = acqus.value("NUC1").trimmed();
+    return nuc.compare("off", Qt::CaseInsensitive) == 0 ? QString() : nuc;
+}
+
+// "<data set>/<expno>" for .../<data set>/<expno>/pdata/<procno> (plus
+// " proc <n>" when the processing number is not 1); otherwise the folder name.
+QString experimentName(const QString& pdataDir)
+{
+    const QFileInfo pd(pdataDir);
+    QDir up = pd.dir();
+    if (up.dirName() != "pdata") return pd.fileName();
+    up.cdUp();
+    const QString expno = up.dirName();
+    up.cdUp();
+    QString name = up.dirName() + "/" + expno;
+    if (pd.fileName() != "1") name += " proc " + pd.fileName();
+    return name;
+}
+
+// NC_proc for storing values as int32 with max |value| ~ 2^28.
+int int32Exponent(const QVector<double>& values)
+{
+    double maxAbs = 0;
+    for (double v : values)
+        if (std::isfinite(v)) maxAbs = std::max(maxAbs, std::abs(v));
+    return maxAbs > 0 ? int(std::floor(std::log2(maxAbs))) - 28 : 0;
+}
+
+qint32 storedInt32(double v, double scale)
+{
+    if (!std::isfinite(v)) v = 0;  // int32 has no NaN
+    return qToLittleEndian(qint32(std::lround(v * scale)));
+}
+
+// A procs-style parameter file for an axis of `si` points from `first` to
+// `last` ppm (int32 little-endian samples; XDIM only when > 0).
+bool writeProcsFile(const QString& fileName, int si, int xdim, double sf, double first,
+                    double last, const QString& nucleus, int nc)
+{
+    QFile f(fileName);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Text)) return false;
+    const double step = (first - last) / (si - 1);
+    QTextStream s(&f);
+    s << "##TITLE= Parameter file, Graphplot\n##JCAMPDX= 5.0\n"
+      << "##$AXNUC= <" << nucleus << ">\n"
+      << "##$BYTORDP= 0\n##$DTYPP= 0\n"
+      << "##$NC_proc= " << nc << "\n"
+      << "##$OFFSET= " << QString::number(first, 'g', 17) << "\n"
+      << "##$SF= " << QString::number(sf, 'g', 17) << "\n"
+      << "##$SI= " << si << "\n"
+      << "##$SW_p= " << QString::number(step * sf * si, 'g', 17) << "\n";
+    if (xdim > 0) s << "##$XDIM= " << xdim << "\n";
+    s << "##END=\n";
+    return true;
+}
+
 }  // namespace
+
+int brukerDimension(const QString& path)
+{
+    const QFileInfo fi(path);
+    if (!fi.exists()) return 0;
+    if (fi.isFile() && fi.fileName() == "1r") return 1;  // the file itself decides
+    if (fi.isFile() && fi.fileName() == "2rr") return 2;
+    const QDir d(resolvePdataDir(path));
+    if (QFileInfo::exists(d.filePath("2rr"))) return 2;
+    if (QFileInfo::exists(d.filePath("1r"))) return 1;
+    return 0;
+}
+
+bool isBrukerPath(const QString& path)
+{
+    const QFileInfo fi(path);
+    return fi.isDir() || fi.fileName() == "1r" || fi.fileName() == "2rr";
+}
 
 BrukerSpectrum readBruker2D(const QString& path)
 {
@@ -119,19 +244,8 @@ BrukerSpectrum readBruker2D(const QString& path)
         for (int tx = 0; tx < tilesX; ++tx)
             for (int r = 0; r < xd1; ++r)
                 for (int c = 0; c < xd2; ++c, ++k) {
-                    double v;
-                    if (isDouble) {
-                        quint64 u;
-                        std::memcpy(&u, src + k * 8, 8);
-                        u = big ? qFromBigEndian(u) : qFromLittleEndian(u);
-                        std::memcpy(&v, &u, 8);
-                    } else {
-                        qint32 i;
-                        std::memcpy(&i, src + k * 4, 4);
-                        v = double(big ? qFromBigEndian(i) : qFromLittleEndian(i));
-                    }
                     const int row = ty * xd1 + r, col = tx * xd2 + c;
-                    m.z[qsizetype(row) * si2 + col] = v * scale;
+                    m.z[qsizetype(row) * si2 + col] = decodeSample(src, k, isDouble, big) * scale;
                 }
 
     const double step2 = sw2 / (sf2 * si2), step1 = sw1 / (sf1 * si1);
@@ -142,13 +256,71 @@ BrukerSpectrum readBruker2D(const QString& path)
 
     out.nucleusF2 = p2.value("AXNUC");
     out.nucleusF1 = p1.value("AXNUC");
-    QFile t(d.filePath("title"));
-    if (t.open(QIODevice::ReadOnly | QIODevice::Text))
-        out.title = QString::fromUtf8(t.readLine()).trimmed();
+    out.title = readTitle(d);
     // Name: <experiment folder>/<expno> if available, else the title.
     const QDir expDir(QFileInfo(dir + "/../..").absoluteFilePath());
     m.name = out.title.isEmpty() ? expDir.dirName() + " (" + QFileInfo(dir).fileName() + ")"
                                  : out.title;
+    return out;
+}
+
+BrukerSpectrum1D readBruker1D(const QString& path)
+{
+    BrukerSpectrum1D out;
+    const QDir d(resolvePdataDir(path));
+    QString err;
+    const auto p = readBrukerParameters(d.filePath("procs"), &err);
+    if (p.isEmpty()) {
+        out.error = err.isEmpty() ? "procs file is empty" : err;
+        return out;
+    }
+    bool ok = true;
+    // Bounded before converting to int (a corrupt SI must not overflow).
+    const double sid = num(p, "SI", &ok);
+    if (!(sid >= 2 && sid <= 1 << 26)) {
+        out.error = "SI out of range in procs";
+        return out;
+    }
+    const int si = int(sid);
+    const double sw = num(p, "SW_p", &ok), sf = num(p, "SF", &ok), off = num(p, "OFFSET", &ok);
+    if (!ok || !(sw > 0) || !(sf > 0) || !std::isfinite(sw) || !std::isfinite(sf) ||
+        !std::isfinite(off)) {
+        out.error = "Missing or invalid SI / SW_p / SF / OFFSET in procs";
+        return out;
+    }
+    const bool big = p.value("BYTORDP").trimmed() == "1";
+    const bool isDouble = p.value("DTYPP").trimmed() == "2";
+    const double scale = std::pow(2.0, p.value("NC_proc").toDouble());
+
+    QFile f(d.filePath("1r"));
+    if (!f.open(QIODevice::ReadOnly)) {
+        out.error = QString("Cannot open '%1'").arg(f.fileName());
+        return out;
+    }
+    const qsizetype bytes = qsizetype(si) * (isDouble ? 8 : 4);
+    if (f.size() < bytes) {
+        out.error = QString("1r has %1 bytes, expected %2 (SI %3)").arg(f.size()).arg(bytes).arg(si);
+        return out;
+    }
+    const QByteArray raw = f.read(bytes);
+    if (raw.size() < bytes) {
+        out.error = QString("Cannot read '%1'").arg(f.fileName());
+        return out;
+    }
+
+    Dataset& ds = out.dataset;
+    ds.x.resize(si);
+    ds.y.resize(si);
+    const double step = sw / (sf * si);
+    for (int i = 0; i < si; ++i) {
+        ds.x[i] = off - i * step;
+        ds.y[i] = decodeSample(raw.constData(), i, isDouble, big) * scale;
+    }
+    out.nucleus = axisNucleus(p, d);
+    out.frequency = sf;
+    out.title = readTitle(d);
+    const QString exp = experimentName(d.absolutePath());
+    ds.name = out.title.isEmpty() ? exp : QString("%1 (%2)").arg(out.title, exp);
     return out;
 }
 
@@ -164,30 +336,9 @@ bool writeBruker2D(const QString& pdataDir, const Matrix& m, const QString& nucF
     }
     QDir().mkpath(pdataDir);
     QDir d(pdataDir);
-    // Store as int32 with a scale such that max |z| ~ 2^28.
-    double maxAbs = 0;
-    for (double v : m.z)
-        if (std::isfinite(v)) maxAbs = std::max(maxAbs, std::abs(v));
-    const int nc = maxAbs > 0 ? int(std::floor(std::log2(maxAbs))) - 28 : 0;
-    auto writeProcs = [&](const QString& name, int si, int xdim, double sf, double first,
-                          double last, const QString& nuc) {
-        QFile f(d.filePath(name));
-        if (!f.open(QIODevice::WriteOnly | QIODevice::Text)) return false;
-        const double step = (first - last) / (si - 1);
-        QTextStream s(&f);
-        s << "##TITLE= Parameter file, Graphplot\n##JCAMPDX= 5.0\n"
-          << "##$AXNUC= <" << nuc << ">\n"
-          << "##$BYTORDP= 0\n##$DTYPP= 0\n"
-          << "##$NC_proc= " << nc << "\n"
-          << "##$OFFSET= " << QString::number(first, 'g', 17) << "\n"
-          << "##$SF= " << QString::number(sf, 'g', 17) << "\n"
-          << "##$SI= " << si << "\n"
-          << "##$SW_p= " << QString::number(step * sf * si, 'g', 17) << "\n"
-          << "##$XDIM= " << xdim << "\n##END=\n";
-        return true;
-    };
-    if (!writeProcs("procs", m.nx, xdimF2, sfF2, m.x0, m.x1, nucF2) ||
-        !writeProcs("proc2s", m.ny, xdimF1, sfF1, m.y0, m.y1, nucF1)) {
+    const int nc = int32Exponent(m.z);
+    if (!writeProcsFile(d.filePath("procs"), m.nx, xdimF2, sfF2, m.x0, m.x1, nucF2, nc) ||
+        !writeProcsFile(d.filePath("proc2s"), m.ny, xdimF1, sfF1, m.y0, m.y1, nucF1, nc)) {
         if (error) *error = "cannot write parameter files";
         return false;
     }
@@ -204,13 +355,50 @@ bool writeBruker2D(const QString& pdataDir, const Matrix& m, const QString& nucF
         for (int tx = 0; tx < m.nx / xdimF2; ++tx)
             for (int r = 0; r < xdimF1; ++r)
                 for (int c = 0; c < xdimF2; ++c, ++k) {
-                    double v = m.z[qsizetype(ty * xdimF1 + r) * m.nx + tx * xdimF2 + c];
-                    if (!std::isfinite(v)) v = 0;  // int32 has no NaN
-                    const qint32 i = qToLittleEndian(qint32(std::lround(v * scale)));
+                    const double v = m.z[qsizetype(ty * xdimF1 + r) * m.nx + tx * xdimF2 + c];
+                    const qint32 i = storedInt32(v, scale);
                     std::memcpy(raw.data() + k * 4, &i, 4);
                 }
     if (f.write(raw) != raw.size()) {
         if (error) *error = "cannot write 2rr (disk full?)";
+        return false;
+    }
+    return true;
+}
+
+bool writeBruker1D(const QString& pdataDir, const QVector<double>& y, double firstPpm,
+                   double lastPpm, const QString& nucleus, double sf, QString* error)
+{
+    // TopSpin stores point 0 at the high-ppm end, so first > last.
+    if (y.size() < 2 || y.size() > (1 << 26) || !(sf > 0) || !std::isfinite(firstPpm) ||
+        !std::isfinite(lastPpm) || !(firstPpm > lastPpm)) {
+        if (error) *error = "invalid 1D spectrum: needs >= 2 points, firstPpm > lastPpm and SF > 0";
+        return false;
+    }
+    if (!QDir().mkpath(pdataDir)) {
+        if (error) *error = QString("cannot create '%1'").arg(pdataDir);
+        return false;
+    }
+    QDir d(pdataDir);
+    const int nc = int32Exponent(y);
+    if (!writeProcsFile(d.filePath("procs"), int(y.size()), 0, sf, firstPpm, lastPpm, nucleus, nc)) {
+        if (error) *error = "cannot write procs";
+        return false;
+    }
+    QFile f(d.filePath("1r"));
+    if (!f.open(QIODevice::WriteOnly)) {
+        if (error) *error = "cannot write 1r";
+        return false;
+    }
+    const double scale = std::pow(2.0, -nc);
+    QByteArray raw;
+    raw.resize(y.size() * 4);
+    for (qsizetype k = 0; k < y.size(); ++k) {
+        const qint32 i = storedInt32(y[k], scale);
+        std::memcpy(raw.data() + k * 4, &i, 4);
+    }
+    if (f.write(raw) != raw.size()) {
+        if (error) *error = "cannot write 1r (disk full?)";
         return false;
     }
     return true;

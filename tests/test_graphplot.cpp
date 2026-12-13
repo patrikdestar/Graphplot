@@ -23,6 +23,7 @@
 
 #include <QElapsedTimer>
 #include <QApplication>
+#include <QFile>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QToolButton>
@@ -617,6 +618,110 @@ private slots:
         QVERIFY(std::abs(w->renderer()->pixelToData(b).x() - before) < 0.02);
     }
 
+    void bruker1DSeries()
+    {
+        // A small drying series: the H2O line shrinks and moves upfield, the
+        // CH3 line stays; a slightly negative baseline tests signed samples.
+        const int n = 2048;
+        auto spectrum = [n](double water, double waterPpm) {
+            QVector<double> y(n);
+            for (int i = 0; i < n; ++i) {
+                const double ppm = 10.0 - i * 10.0 / (n - 1);
+                y[i] = water / (1 + std::pow((ppm - waterPpm) / 0.02, 2)) +
+                       5e5 / (1 + std::pow((ppm - 1.20) / 0.01, 2)) - 1e3;
+            }
+            return y;
+        };
+        QTemporaryDir dir;
+        QString err;
+        const QString exp12 = dir.filePath("drying/12"), exp13 = dir.filePath("drying/13");
+        const QVector<double> y12 = spectrum(2e6, 4.79);
+        QVERIFY2(writeBruker1D(exp12 + "/pdata/1", y12, 10.0, 0.0, "1H", 400.13, &err), qPrintable(err));
+        QVERIFY2(writeBruker1D(exp13 + "/pdata/1", spectrum(5e5, 4.70), 10.0, 0.0, "1H", 400.13, &err),
+                 qPrintable(err));
+
+        QCOMPARE(brukerDimension(exp12), 1);
+        QCOMPARE(brukerDimension(exp12 + "/pdata/1"), 1);
+        QCOMPARE(brukerDimension(exp12 + "/pdata/1/1r"), 1);
+        QCOMPARE(brukerDimension(dir.filePath("drying")), 0);  // the data set folder holds no spectrum
+        QCOMPARE(brukerDimension(dir.filePath("nonexistent")), 0);
+        QVERIFY(isBrukerPath(exp12 + "/pdata/1/1r"));
+        QVERIFY(isBrukerPath(exp12));
+
+        const BrukerSpectrum1D s = readBruker1D(exp12);
+        QVERIFY2(s.error.isEmpty(), qPrintable(s.error));
+        QCOMPARE(s.dataset.x.size(), qsizetype(n));
+        QCOMPARE(s.dataset.y.size(), qsizetype(n));
+        QCOMPARE(s.nucleus, QString("1H"));
+        QCOMPARE(s.dataset.name, QString("drying/12"));
+        QVERIFY(std::abs(s.frequency - 400.13) < 1e-9);
+        QVERIFY(std::abs(s.dataset.x.front() - 10.0) < 1e-9);  // point 0 = high ppm
+        QVERIFY(std::abs(s.dataset.x.back()) < 1e-9);
+        double maxErr = 0;
+        for (int i = 0; i < n; ++i) maxErr = std::max(maxErr, std::abs(s.dataset.y[i] - y12[i]));
+        QVERIFY(maxErr < 1e-2);  // int32 quantisation only (|y| <= ~2e6 -> steps of 2^-8)
+
+        // Opening it: a line on a reversed ppm axis labelled with the nucleus.
+        auto w = makeWindow();
+        const size_t base = w->model()->datasets().size();  // the window's own test data
+        ObjectKind kind = ObjectKind::None;
+        const ObjectId first = w->openBruker(exp12 + "/pdata/1/1r", &err, &kind);
+        QVERIFY2(first != kInvalidId, qPrintable(err));
+        QVERIFY(kind == ObjectKind::Dataset);
+        QVERIFY(w->model()->dataset(first));
+        QVERIFY(w->model()->matrices().empty());
+        const AxesInfo a = w->model()->axesInfo();
+        QVERIFY(a.xReversed);
+        QVERIFY(!a.showDiagonal);
+        QCOMPARE(a.xLabel, QString("¹H (ppm)"));
+        QCOMPARE(a.yLabel, QString("Intensity"));
+        QVERIFY(w->plot()->xAxis->rangeReversed());
+
+        // The next spectrum of the series is overlaid in another colour, in one undo step.
+        QVERIFY2(w->openBruker(exp13, &err, &kind) != kInvalidId, qPrintable(err));
+        const auto& ds = w->model()->datasets();
+        QCOMPARE(ds.size(), base + 2);
+        QCOMPARE(ds[base].name, QString("drying/12"));
+        QCOMPARE(ds[base + 1].name, QString("drying/13"));
+        QVERIFY(ds[base].style.color != ds[base + 1].style.color);
+        w->undoStack()->undo();
+        QCOMPARE(w->model()->datasets().size(), base + 1);
+
+        // Nothing to open: a clear message, no object.
+        QCOMPARE(w->openBruker(dir.filePath("drying"), &err, &kind), kInvalidId);
+        QVERIFY(kind == ObjectKind::None);
+        QVERIFY2(err.contains("1r"), qPrintable(err));
+
+        // The title goes in front of the experiment name.
+        {
+            QFile t(exp12 + "/pdata/1/title");
+            QVERIFY(t.open(QIODevice::WriteOnly | QIODevice::Text));
+            t.write("Water, day 1\nsecond line\n");
+        }
+        QCOMPARE(readBruker1D(exp12).dataset.name, QString("Water, day 1 (drying/12)"));
+
+        // No pdata/1: the lowest-numbered processing with a spectrum is used.
+        QVERIFY2(writeBruker1D(dir.filePath("drying/14/pdata/3"), y12, 10.0, 0.0, "1H", 400.13, &err),
+                 qPrintable(err));
+        const BrukerSpectrum1D p3 = readBruker1D(dir.filePath("drying/14"));
+        QVERIFY2(p3.error.isEmpty(), qPrintable(p3.error));
+        QCOMPARE(p3.dataset.name, QString("drying/14 proc 3"));
+
+        // AXNUC "off": the nucleus comes from NUC1 in acqus.
+        QVERIFY2(writeBruker1D(dir.filePath("drying/15/pdata/1"), y12, 10.0, 0.0, "off", 400.13, &err),
+                 qPrintable(err));
+        {
+            QFile acqus(dir.filePath("drying/15/acqus"));
+            QVERIFY(acqus.open(QIODevice::WriteOnly | QIODevice::Text));
+            acqus.write("##TITLE= Parameter file\n##$NUC1= <1H>\n##END=\n");
+        }
+        QCOMPARE(readBruker1D(dir.filePath("drying/15")).nucleus, QString("1H"));
+
+        // A truncated 1r is refused.
+        QVERIFY(QFile::resize(exp13 + "/pdata/1/1r", 100));
+        QVERIFY(readBruker1D(exp13).error.contains("bytes"));
+    }
+
     // ---- peaks ------------------------------------------------------------------------------
     // Gaussian peaks on a 201x201 grid over [0,10]^2 at off-grid positions.
     static Matrix spots()
@@ -900,6 +1005,9 @@ private slots:
         Matrix bad = peaks(10);
         QVERIFY(!writeBruker2D(dir.filePath("bad"), bad, "1H", "1H", 600, 600, 3, 3, &err));
         QVERIFY(!writeBruker2D(dir.filePath("bad"), bad, "1H", "1H", 600, 600, 0, 5, &err));
+        QVERIFY(!writeBruker1D(dir.filePath("bad1d"), QVector<double>{1.0}, 10, 0, "1H", 400, &err));
+        QVERIFY(!writeBruker1D(dir.filePath("bad1d"), QVector<double>{1.0, 2.0}, 0, 10, "1H", 400, &err));
+        QVERIFY(!writeBruker1D(dir.filePath("bad1d"), QVector<double>{1.0, 2.0}, 10, 0, "1H", 0, &err));
 
         // NaN coordinates never index outside the grid.
         QVERIFY(std::isnan(sampleMatrix(peaks(10), std::nan(""), 0.0)));

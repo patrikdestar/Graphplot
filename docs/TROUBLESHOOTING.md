@@ -117,9 +117,15 @@ extra lines (e.g. a units row) or turn them into comments with `#`.
 **"Line N has X columns, expected Y".** A row has a different number of
 fields. Missing values must still be present as empty cells (`1,,3`).
 
-**Bruker: "proc2s not found - is this a 2D processed data set?"** Select the
-processed-data folder `<expno>/pdata/<procno>` (or the experiment folder) of
-a 2D experiment that has been processed (`xfb`) in TopSpin.
+**Bruker: "No processed Bruker spectrum in …".** Neither the folder nor its
+`pdata/<n>` folders contain a `1r` (1D) or `2rr` (2D) file. Select the
+experiment folder `<data set>/<expno>` (not the data set folder above it) or
+its `pdata/<procno>` folder, and process the spectrum in TopSpin first
+(`efp` / `apk` for 1D, `xfb` for 2D): the raw `fid` / `ser` is not read.
+
+**Bruker: "proc2s not found - is this a 2D processed data set?"** The folder
+holds a `2rr` but no `proc2s`; the 2D processing is incomplete. Process the
+experiment again (`xfb`) in TopSpin.
 
 **Masked or missing values.** `NaN`, `NaT`, empty cells and masked array
 entries are drawn as gaps; they are skipped by region statistics.

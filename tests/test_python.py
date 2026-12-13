@@ -234,6 +234,53 @@ class PlotterTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.fig.open_bruker("/nonexistent")
 
+    def test_open_bruker_1d_series(self):
+        """1D spectra (1r) open as Lines on a reversed ppm axis: int32 little-endian
+        and float64 big-endian samples, scaled by 2**NC_proc."""
+        import pathlib
+        si, sw, sf, off = 4096, 8012.82, 400.13, 12.5
+        rng = np.random.default_rng(7)
+        ppm = off - np.arange(si) * sw / (sf * si)
+        with tempfile.TemporaryDirectory() as d:
+            def write(expno, data, dtype, dtypp, bytordp, nc):
+                pdata = os.path.join(d, "drying", str(expno), "pdata", "1")
+                os.makedirs(pdata)
+                np.asarray(data, dtype=dtype).tofile(os.path.join(pdata, "1r"))
+                with open(os.path.join(pdata, "procs"), "w") as f:
+                    f.write(f"##$AXNUC= <1H>\n##$BYTORDP= {bytordp}\n##$DTYPP= {dtypp}\n"
+                            f"##$NC_proc= {nc}\n##$OFFSET= {off}\n##$SF= {sf}\n"
+                            f"##$SI= {si}\n##$SW_p= {sw}\n##END=\n")
+                return pdata
+
+            ints = rng.integers(-2**24, 2**24, size=si).astype(np.int32)
+            floats = rng.normal(size=si) * 1e5
+            p10 = write(10, ints, "<i4", 0, 0, -2)
+            write(11, floats, ">f8", 2, 1, 0)
+
+            a = self.fig.open_bruker(pathlib.Path(d, "drying", "10"))  # experiment folder, PathLike
+            b = self.fig.open_bruker(os.path.join(d, "drying", "11", "pdata", "1", "1r"))
+            self.assertIsInstance(a, plotter.Line)
+            self.assertIsInstance(b, plotter.Line)
+            np.testing.assert_allclose(a.x, ppm)
+            np.testing.assert_allclose(a.y, ints * 2.0 ** -2)
+            np.testing.assert_allclose(b.y, floats)
+            self.assertEqual((a.label, b.label), ("drying/10", "drying/11"))
+            self.assertNotEqual(a.color, b.color)  # overlaid in palette colours
+            self.assertEqual(len(self.fig.lines()), 2)
+            try:  # reference: nmrglue's reader on the same files
+                from nmrglue.fileio import bruker as ngb
+            except ImportError:
+                pass
+            else:
+                _, ref = ngb.read_pdata(p10, read_acqus=False)
+                np.testing.assert_allclose(a.y, ref)
+            with self.assertRaises(RuntimeError):
+                self.fig.open_bruker(os.path.join(d, "drying"))  # data set folder: no spectrum
+        self.assertTrue(self.fig.x_reversed)
+        self.assertFalse(self.fig.diagonal)
+        self.assertEqual(self.fig.xlabel, "¹H (ppm)")
+        self.assertEqual(self.fig.ylabel, "Intensity")
+
     def test_nmr_cross_peak_workflow(self):
         """Open a COSY, pick off-diagonal cross peaks, assign and export them."""
         import importlib.util

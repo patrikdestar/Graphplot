@@ -7,6 +7,7 @@
 #include "gui/Appearance.h"
 #include "gui/FigureWindow.h"
 #include "gui/Timeline.h"
+#include "model/BrukerReader.h"
 #include "model/PlotModel.h"
 #include "model/Style.h"
 #include "render/PlotRenderer.h"
@@ -146,8 +147,9 @@ int main(int argc, char** argv)
     parser.addOption(perColumn);
     QCommandLineOption demo2d("demo2d", "Show a synthetic 2D spectrum (contour demo).");
     parser.addOption(demo2d);
-    parser.addPositionalArgument("files", "Column data files (CSV/TSV/whitespace), or Bruker 2D "
-                                          "spectra (experiment folder, pdata/N folder or 2rr file).");
+    parser.addPositionalArgument("files", "Column data files (CSV/TSV/whitespace), or Bruker 1D/2D "
+                                          "spectra (experiment folder, pdata/N folder, 1r or 2rr "
+                                          "file; several 1D spectra are overlaid).");
     QCommandLineOption themeOpt("theme", "Display theme for this session: system, light, dark, dim, "
                                          "midnight, solarized-dark, high-contrast.", "name");
     parser.addOption(themeOpt);
@@ -187,8 +189,8 @@ int main(int argc, char** argv)
         for (const QString& f : files) {
             QString err;
             const QFileInfo fi(f);
-            // Bruker: an experiment / pdata folder, or a 2rr file.
-            const bool bruker = fi.isDir() || fi.fileName() == "2rr";
+            // Bruker: an experiment / pdata folder, or a 1r / 2rr file.
+            const bool bruker = isBrukerPath(f);
             const QString suffix = fi.suffix().toLower();
             bool ok;
             if (suffix == "gpfig") ok = w.loadFigure(f, &err);  // a saved figure
